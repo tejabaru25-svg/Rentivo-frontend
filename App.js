@@ -1,5 +1,5 @@
 // App.js — Rentivo Direct Chat (Owner <-> Renter)
-// Connected to backend (fetch + send messages)
+// Connected to backend (real JWT + conversation API)
 
 import React, { useEffect, useRef, useState } from "react";
 import {
@@ -19,6 +19,7 @@ import {
   View,
 } from "react-native";
 import axios from "axios";
+import AsyncStorage from "@react-native-async-storage/async-storage"; // ✅ store/retrieve token after login
 import { API_URL } from "./apiConfig";
 
 if (
@@ -102,34 +103,57 @@ function MessageBubble({ item }) {
 }
 
 export default function App() {
-  const [localRole, setLocalRole] = useState(ROLE_RENTER);
   const [messages, setMessages] = useState([]);
   const [input, setInput] = useState("");
-  const flatRef = useRef(null);
+  const [conversationId, setConversationId] = useState(null);
   const [conversationTitle, setConversationTitle] = useState("");
+  const flatRef = useRef(null);
+  const [token, setToken] = useState(null);
 
-  // TODO: Replace with real token from AsyncStorage after login works
-  const TOKEN = "YOUR_JWT_TOKEN_HERE";
-  const CONVERSATION_ID = "123"; // later make dynamic
-
-  // Fetch old messages
+  // ✅ Load JWT token from AsyncStorage
   useEffect(() => {
-    async function loadMessages() {
+    async function loadToken() {
+      const savedToken = await AsyncStorage.getItem("token");
+      if (savedToken) setToken(savedToken);
+    }
+    loadToken();
+  }, []);
+
+  // ✅ Start or fetch conversation once token is loaded
+  useEffect(() => {
+    if (!token) return;
+
+    async function initConversation() {
       try {
-        const res = await axios.get(
-          `${API_URL}/chat/conversation/${CONVERSATION_ID}`,
-          {
-            headers: { Authorization: `Bearer ${TOKEN}` },
-          }
+        // Example: renter starts chat with an owner
+        const res = await axios.post(
+          `${API_URL}/chat/start`,
+          { ownerId: "OWNER_UUID" }, // TODO: pass real ownerId dynamically
+          { headers: { Authorization: `Bearer ${token}` } }
         );
-        setMessages(res.data.messages);
-        setConversationTitle(res.data.otherUserName);
+
+        const convo = res.data.conversation;
+        setConversationId(convo.id);
+
+        // Load messages
+        const msgRes = await axios.get(
+          `${API_URL}/chat/conversation/${convo.id}`,
+          { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        setMessages(msgRes.data.messages);
+        setConversationTitle(
+          msgRes.data.conversation?.owner?.name ||
+            msgRes.data.conversation?.renter?.name ||
+            "Conversation"
+        );
       } catch (err) {
-        console.log("Error loading messages", err.message);
+        console.log("Init conversation error:", err.message);
       }
     }
-    loadMessages();
-  }, []);
+
+    initConversation();
+  }, [token]);
 
   // Scroll to bottom when messages change
   useEffect(() => {
@@ -140,18 +164,13 @@ export default function App() {
   // Send new message
   async function handleSend() {
     const text = input.trim();
-    if (!text) return;
+    if (!text || !conversationId || !token) return;
 
     try {
       const res = await axios.post(
         `${API_URL}/chat/send`,
-        {
-          conversationId: CONVERSATION_ID,
-          text,
-        },
-        {
-          headers: { Authorization: `Bearer ${TOKEN}` },
-        }
+        { conversationId, text },
+        { headers: { Authorization: `Bearer ${token}` } }
       );
 
       setMessages((prev) => [...prev, res.data.message]);
@@ -311,5 +330,3 @@ const styles = StyleSheet.create({
   },
   emptyText: { color: "#9d174d", fontSize: 14, textAlign: "center" },
 });
-
-
